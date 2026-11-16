@@ -282,7 +282,10 @@ class CausalNetLearnedChain(CausalNet):
     def __init__(self, context_dim: int, use_joints_data: bool = True, alpha_blend: bool = False, encoder: Type[Encoder] = MARNetEncoder, pretrained_encoder: bool = False, freeze_encoder: bool = False, contextCombinationModule: Type[ContextCombinationModule] = GRUContextCombination):
         super().__init__(context_dim, use_joints_data, alpha_blend, encoder, pretrained_encoder, freeze_encoder, contextCombinationModule)
 
-        self.multi_task_context_combination = contextCombinationModule(input_dim=context_dim, context_dim=context_dim)
+        self.multi_task_context_combination = nn.Sequential(
+            nn.Linear(context_dim * 2, context_dim),
+            nn.GELU()
+        )
 
     def forward(self, inside, front, left, right, face, body, gesture, posture):
         left_features = self.encoder(left)
@@ -316,7 +319,7 @@ class CausalNetLearnedChain(CausalNet):
         dbr_output, dbr_context = self.DBR_module(dbr_combined, context_embedding=vbr_context)
         der_output, der_context = self.DER_module(der_combined, context_embedding=dbr_context)
 
-        vbr_dbr_context = self.multi_task_context_combination(dbr_context, embedding=vbr_context)
+        vbr_dbr_context = self.multi_task_context_combination(torch.cat([dbr_context, vbr_context], dim=1))
 
         tcr_output, tcr_context = self.TCR_module(tcr_combined, context_embedding=vbr_dbr_context)
         
