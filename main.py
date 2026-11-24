@@ -64,10 +64,10 @@ def train(model: nn.Module, optimizer: torch.optim.Optimizer, scheduler: Sequent
     val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers, pin_memory=True, persistent_workers=True)
     
     model.to(device)
-    lossDER = FocalLoss(gamma=2.0, alpha=None, reduction="mean")
-    lossDBR = FocalLoss(gamma=2.0, alpha=None, reduction="mean")
-    lossTCR = FocalLoss(gamma=2.0, alpha=None, reduction="mean")
-    lossVBR = FocalLoss(gamma=2.0, alpha=None, reduction="mean")
+    lossDER = nn.CrossEntropyLoss(label_smoothing=0.1) # FocalLoss(gamma=2.0, alpha=None, reduction="mean")
+    lossDBR = nn.CrossEntropyLoss(label_smoothing=0.1) # FocalLoss(gamma=2.0, alpha=None, reduction="mean")
+    lossTCR = nn.CrossEntropyLoss(label_smoothing=0.1) # FocalLoss(gamma=2.0, alpha=None, reduction="mean")
+    lossVBR = nn.CrossEntropyLoss(label_smoothing=0.1) # FocalLoss(gamma=2.0, alpha=None, reduction="mean")
     
     grad_norms = []
     

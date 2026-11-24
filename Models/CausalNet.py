@@ -315,6 +315,8 @@ class CausalNetLearnedChain(CausalNet):
             dbr_combined = torch.cat([body_g, face_g], dim=1)
             vbr_combined = torch.cat([left_g, front_g, right_g, inside_g, body_g, face_g], dim=1)
 
+        # Learned chain [(VBR, DBR), (VBR, TCR), (DBR, TCR), (DBR, DER)]
+        """
         vbr_output, vbr_context = self.VBR_module(vbr_combined)
         dbr_output, dbr_context = self.DBR_module(dbr_combined, context_embedding=vbr_context)
         der_output, der_context = self.DER_module(der_combined, context_embedding=dbr_context)
@@ -322,7 +324,13 @@ class CausalNetLearnedChain(CausalNet):
         vbr_dbr_context = self.multi_task_context_combination(torch.cat([dbr_context, vbr_context], dim=1))
 
         tcr_output, tcr_context = self.TCR_module(tcr_combined, context_embedding=vbr_dbr_context)
-        
+        """
+
+        dbr_output, dbr_context = self.DBR_module(dbr_combined)
+        vbr_output, vbr_context = self.VBR_module(vbr_combined, context_embedding=dbr_context)
+        tcr_output, tcr_context = self.TCR_module(tcr_combined, context_embedding=dbr_context + vbr_context)
+        der_output, der_context = self.DER_module(der_combined, context_embedding=tcr_context)
+
         return der_output, dbr_output, tcr_output, vbr_output
 
 class TaskSpecificNet(nn.Module):
