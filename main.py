@@ -342,9 +342,9 @@ def instantiate_BaselineNet():
     return BaselineNet()
 
 def instantiate_CausalNet():
-    from Models import CausalNet, CausalNetLearnedChain, CausalNetLateFusion, FiLMContextCombination, DFEContextCombination, LSTMContextCombination
+    from Models import CausalNet, CausalNetLateFusion, FiLMContextCombination, DFEContextCombination, LSTMContextCombination
     from Models import Encoder, Resnet18Encoder, MARNetEncoder, MobileNetV3Encoder
-    return CausalNetLearnedChain(context_dim=256, use_joints_data=False, alpha_blend=False, encoder=MobileNetV3Encoder, pretrained_encoder=True, freeze_encoder=True, contextCombinationModule=FiLMContextCombination)
+    return CausalNetLateFusion(context_dim=256, use_joints_data=False, alpha_blend=False, encoder=MobileNetV3Encoder, pretrained_encoder=True, freeze_encoder=True, contextCombinationModule=FiLMContextCombination)
 
 def instantiate_Resnet18EncoderNet(pretrained=True, freeze=True):
     from Models import Resnet18EncoderNet
@@ -402,7 +402,7 @@ if __name__ == "__main__":
     args.checkpoints_dir.mkdir(parents=True, exist_ok=True)
     
     
-    train_dataset = CarDataset(csv_file=args.split_dir / "training.csv", dataset_root=args.dataset_dir, horizontal_flip_prob=0.5, vertical_flip_prob=0.5, use_experimental_augmentation=args.use_experimental_augmentation, synchronize_transforms=args.synchronized_augmentation)
+    train_dataset = CarDataset(csv_file=args.split_dir / "training.csv", dataset_root=args.dataset_dir, horizontal_flip_prob=0.0, vertical_flip_prob=0.0, use_experimental_augmentation=args.use_experimental_augmentation, synchronize_transforms=args.synchronized_augmentation)
     val_dataset = CarDataset(csv_file=args.split_dir / "validation.csv", dataset_root=args.dataset_dir, horizontal_flip_prob=0.0, vertical_flip_prob=0.0)
     
     if args.model_type in available_models:

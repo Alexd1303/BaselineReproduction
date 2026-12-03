@@ -3,6 +3,7 @@ from typing import Optional, override, Type, Any, Tuple
 
 import torch
 from torch import nn
+from torchvision.models.optical_flow import raft_small, Raft_Small_Weights, raft_large, Raft_Large_Weights
 
 from Models.Baseline.MARNet import MARNet
 from Models.Baseline.MARNetOnly import ConvNet3D
@@ -199,11 +200,11 @@ class CausalNet(nn.Module):
         else:
             self.DER_module = Causal_Module(input_dim=1536, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=512, contextCombinationModule=contextCombinationModule)
             self.DBR_module = Causal_Module(input_dim=1024, output_dim=7, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024, contextCombinationModule=contextCombinationModule)
-            self.VBR_module = Causal_Module(input_dim=3072, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024, contextCombinationModule=contextCombinationModule)
+            self.VBR_module = Causal_Module(input_dim=1536 + 36, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024, contextCombinationModule=contextCombinationModule)
         
         self.avg_pool = nn.AdaptiveAvgPool2d(1)
 
-    def forward(self, inside, front, left, right, face, body, gesture, posture):
+    def forward(self, inside, front, left, right, face, body, gesture, posture, flow_features=torch.zeros_like(torch.empty(1, 36))):
         left_features = self.encoder(left)
         front_features = self.encoder(front)
         right_features = self.encoder(right)
@@ -224,12 +225,12 @@ class CausalNet(nn.Module):
             tcr_combined = torch.cat([left_g, front_g, right_g], dim=1)
             der_combined = torch.cat([inside_g, body_g, face_g, gesture_features, posture_features], dim=1)
             dbr_combined = torch.cat([body_g, face_g, gesture_features, posture_features], dim=1)
-            vbr_combined = torch.cat([left_g, front_g, right_g, inside_g, body_g, face_g, gesture_features, posture_features], dim=1)
+            vbr_combined = torch.cat([left_g, front_g, right_g, inside_g, body_g, face_g, gesture_features, posture_features, flow_features], dim=1)
         else:
             tcr_combined = torch.cat([left_g, front_g, right_g], dim=1)
             der_combined = torch.cat([inside_g, body_g, face_g], dim=1)
             dbr_combined = torch.cat([body_g, face_g], dim=1)
-            vbr_combined = torch.cat([left_g, front_g, right_g, inside_g, body_g, face_g], dim=1)
+            vbr_combined = torch.cat([left_g, front_g, right_g, flow_features], dim=1)
         
         tcr_output, tcr_context = self.TCR_module(tcr_combined)
         der_output, der_context = self.DER_module(der_combined, context_embedding=tcr_context)
@@ -244,12 +245,164 @@ class CausalNet(nn.Module):
             self.encoder.eval()
         return self
 
+"""
+selected_stats = [
+    # Magnitude
+    "mag_p25",
+    "mag_median",
+    "mag_p75",
+    "mag_p90",
+    "mag_mad",
+    "mag_iqr",
+
+    # Geometry
+    "divergence_mean",
+    "divergence_median",
+    "radial_mean",
+    "radial_median",
+
+    # Direction
+    "median_u",
+    "robust_coherence",
+]
+"""
 
 class CausalNetLateFusion(CausalNet):
     def __init__(self, context_dim: int, use_joints_data: bool = True, alpha_blend: bool = False, encoder: Type[Encoder] = MARNetEncoder, pretrained_encoder: bool = False, freeze_encoder: bool = False, contextCombinationModule: Type[ContextCombinationModule] = GRUContextCombination):
         super().__init__(context_dim, use_joints_data, alpha_blend, encoder, pretrained_encoder, freeze_encoder, contextCombinationModule)
 
+        weights = Raft_Small_Weights.DEFAULT if pretrained_encoder else None
+        self.raft = raft_small(weights=weights)
+
+        for param in self.raft.parameters():
+            param.requires_grad = not freeze_encoder
+
+    def _flow_components(self, flow):
+        if flow.ndim == 3:
+            flow = flow.unsqueeze(0)
+
+        if flow.ndim != 4 or flow.shape[1] != 2:
+            raise ValueError("Expected [B, 2, H, W] or [2, H, W]")
+
+        flow = flow.float()
+
+        u = flow[:, 0]
+        v = flow[:, 1]
+
+        magnitude = torch.linalg.vector_norm(flow, dim=1)
+
+        return u, v, magnitude
+
+    def _magnitude_features(self, flow):
+        _, _, magnitude = self._flow_components(flow)
+
+        m = magnitude.flatten(1)
+
+        quantiles = torch.quantile(
+            m,
+            torch.tensor([0.25, 0.5, 0.75, 0.9], device=m.device),
+            dim=1
+        )
+
+        p25, median, p75, p90 = quantiles
+
+        mad = torch.quantile((m - median[:, None]).abs(), 0.5, dim=1)
+
+        return {
+            "mag_p25": p25,
+            "mag_median": median,
+            "mag_p75": p75,
+            "mag_p90": p90,
+            "mag_mad": mad,
+            "mag_iqr": p75 - p25,
+        }
+
+    def _geometric_features(self, flow, center=None, eps=1e-8):
+        u, v, _ = self._flow_components(flow)
+
+        B, H, W = u.shape
+
+        # Spatial derivatives
+        du_dy, du_dx = torch.gradient(u, dim=(-2, -1))
+        dv_dy, dv_dx = torch.gradient(v, dim=(-2, -1))
+
+        divergence = du_dx + dv_dy
+
+        # Reference center for radial flow
+        if center is None:
+            cx = (W - 1) / 2
+            cy = (H - 1) / 2
+        else:
+            cx, cy = center
+
+        y, x = torch.meshgrid(
+            torch.arange(H, device=u.device, dtype=u.dtype),
+            torch.arange(W, device=u.device, dtype=u.dtype),
+            indexing="ij"
+        )
+
+        rx = x - cx
+        ry = y - cy
+
+        radius = torch.sqrt(rx**2 + ry**2)
+
+        rx = rx / (radius + eps)
+        ry = ry / (radius + eps)
+
+        # Projection onto radial direction
+        radial = u * rx + v * ry
+
+        # Flatten spatial dimensions
+        d = divergence.flatten(1)
+        r = radial.flatten(1)
+
+        return {
+            "divergence_mean": d.mean(dim=1),
+            "divergence_median": torch.quantile(d, 0.5, dim=1),
+
+            "radial_mean": r.mean(dim=1),
+            "radial_median": torch.quantile(r, 0.5, dim=1),
+        }
+
+    def _directional_features(self, flow, eps=1e-8):
+        u, v, magnitude = self._flow_components(flow)
+
+        u = u.flatten(1)
+        v = v.flatten(1)
+        m = magnitude.flatten(1)
+
+        # Robust coherence: clip vector magnitudes at P90
+        p90 = torch.quantile(m, 0.9, dim=1, keepdim=True)
+
+        scale = (p90 / (m + eps)).clamp(max=1.0)
+
+        u_robust = u * scale
+        v_robust = v * scale
+        m_robust = m * scale
+
+        robust_coherence = (
+            torch.sqrt(
+                u_robust.mean(dim=1)**2 +
+                v_robust.mean(dim=1)**2
+            ) / (m_robust.mean(dim=1) + eps)
+        )
+
+        return {
+            "median_u": torch.quantile(u, 0.5, dim=1),
+            "robust_coherence": robust_coherence,
+        }
+
+    def _flow_features(self, flow):
+        mag_features = self._magnitude_features(flow)
+        geo_features = self._geometric_features(flow)
+        dir_features = self._directional_features(flow)
+
+        features = {**mag_features, **geo_features, **dir_features}
+
+        return torch.stack(list(features.values()), dim=1)
+    
     def forward(self, inside, front, left, right, face, body, gesture, posture):
+
         der_outputs = []
         dbr_outputs = []
         tcr_outputs = []
@@ -265,11 +418,26 @@ class CausalNetLateFusion(CausalNet):
             gesture_frame = gesture[:, frame_n: frame_n + 3] if self.use_joints_data else None
             posture_frame = posture[:, frame_n: frame_n + 3] if self.use_joints_data else None
 
-            der_output, dbr_output, tcr_output, vbr_output = super().forward(inside_frame, front_frame, left_frame, right_frame, face_frame, body_frame, gesture_frame, posture_frame)
+            if frame_n > 0:
+                prev_front_frame = front[:, frame_n - 3: frame_n]
+                prev_left_frame = left[:, frame_n - 3: frame_n]
+                prev_right_frame = right[:, frame_n - 3: frame_n]
+
+                front_flow_features = self._flow_features(self.raft(prev_front_frame, front_frame)[-1])
+                left_flow_features = self._flow_features(self.raft(prev_left_frame, left_frame)[-1])
+                right_flow_features = self._flow_features(self.raft(prev_right_frame, right_frame)[-1])
+
+                flow_features = torch.cat([left_flow_features, front_flow_features, right_flow_features], dim=1)
+            else:
+                flow_features = torch.zeros(inside.size(0), 36, device=inside.device)
+
+            der_output, dbr_output, tcr_output, vbr_output = super().forward(inside_frame, front_frame, left_frame, right_frame, face_frame, body_frame, gesture_frame, posture_frame, flow_features)
+
             der_outputs.append(der_output)
             dbr_outputs.append(dbr_output)
             tcr_outputs.append(tcr_output)
             vbr_outputs.append(vbr_output)
+
 
         der_output = torch.stack(der_outputs, dim=1).mean(dim=1)
         dbr_output = torch.stack(dbr_outputs, dim=1).mean(dim=1)
@@ -278,111 +446,10 @@ class CausalNetLateFusion(CausalNet):
 
         return der_output, dbr_output, tcr_output, vbr_output
 
-class CausalNetLearnedChain(CausalNet):
-    def __init__(self, context_dim: int, use_joints_data: bool = True, alpha_blend: bool = False, encoder: Type[Encoder] = MARNetEncoder, pretrained_encoder: bool = False, freeze_encoder: bool = False, contextCombinationModule: Type[ContextCombinationModule] = GRUContextCombination):
-        super().__init__(context_dim, use_joints_data, alpha_blend, encoder, pretrained_encoder, freeze_encoder, contextCombinationModule)
-
-        self.multi_task_context_combination = nn.Sequential(
-            nn.Linear(context_dim * 2, context_dim),
-            nn.GELU()
-        )
-
-    def forward(self, inside, front, left, right, face, body, gesture, posture):
-        left_features = self.encoder(left)
-        front_features = self.encoder(front)
-        right_features = self.encoder(right)
-        inside_features = self.encoder(inside)
-        body_features = self.encoder(body)
-        face_features = self.encoder(face)
-
-        left_g = self.avg_pool(left_features).flatten(1)
-        front_g = self.avg_pool(front_features).flatten(1)
-        right_g = self.avg_pool(right_features).flatten(1)
-        inside_g = self.avg_pool(inside_features).flatten(1)
-        body_g = self.avg_pool(body_features).flatten(1)
-        face_g = self.avg_pool(face_features).flatten(1)
-        
-        if self.use_joints_data:
-            gesture_features = self.gesture_conv3d(gesture)
-            posture_features = self.posture_conv3d(posture)
-            tcr_combined = torch.cat([left_g, front_g, right_g], dim=1)
-            der_combined = torch.cat([inside_g, body_g, face_g, gesture_features, posture_features], dim=1)
-            dbr_combined = torch.cat([body_g, face_g, gesture_features, posture_features], dim=1)
-            vbr_combined = torch.cat([left_g, front_g, right_g, inside_g, body_g, face_g, gesture_features, posture_features], dim=1)
-        else:
-            tcr_combined = torch.cat([left_g, front_g, right_g], dim=1)
-            der_combined = torch.cat([inside_g, body_g, face_g], dim=1)
-            dbr_combined = torch.cat([body_g, face_g], dim=1)
-            vbr_combined = torch.cat([left_g, front_g, right_g, inside_g, body_g, face_g], dim=1)
-
-        # Learned chain [(VBR, DBR), (VBR, TCR), (DBR, TCR), (DBR, DER)]
-        """
-        vbr_output, vbr_context = self.VBR_module(vbr_combined)
-        dbr_output, dbr_context = self.DBR_module(dbr_combined, context_embedding=vbr_context)
-        der_output, der_context = self.DER_module(der_combined, context_embedding=dbr_context)
-
-        vbr_dbr_context = self.multi_task_context_combination(torch.cat([dbr_context, vbr_context], dim=1))
-
-        tcr_output, tcr_context = self.TCR_module(tcr_combined, context_embedding=vbr_dbr_context)
-        """
-
-        dbr_output, dbr_context = self.DBR_module(dbr_combined)
-        vbr_output, vbr_context = self.VBR_module(vbr_combined, context_embedding=dbr_context)
-        tcr_output, tcr_context = self.TCR_module(tcr_combined, context_embedding=dbr_context + vbr_context)
-        der_output, der_context = self.DER_module(der_combined, context_embedding=tcr_context)
-
-        return der_output, dbr_output, tcr_output, vbr_output
-
-class TaskSpecificNet(nn.Module):
-    def __init__(self, input_dim: int, class_num: int):
-        super().__init__()
-        self.fc = nn.Linear(input_dim, class_num)
-
-    def forward(self, x):
-        return self.fc(x)
-
-class FlowNet(nn.Module):
-    def __init__(self, encoder: Type[Encoder] = MobileNetV3Encoder, pretrained_encoder: bool = False, freeze_encoder: bool = False):
-        super().__init__()
-
-        self.encoder = encoder(pretrained=pretrained_encoder, freeze=freeze_encoder)
-                        
-        self.freeze_encoder = freeze_encoder
-
-        self.avg_pool = nn.AdaptiveAvgPool2d(1)
-        
+    @override
+    def train(self, mode: bool = True):
+        super().train(mode)
         if self.freeze_encoder:
-            for param in self.encoder.parameters():
-                param.requires_grad = False
-
-        self.tcr_net = TaskSpecificNet(input_dim=3072, class_num=3)
-        self.der_net = TaskSpecificNet(input_dim=3072, class_num=5)
-        self.dbr_net = TaskSpecificNet(input_dim=3072, class_num=7)
-        self.vbr_net = TaskSpecificNet(input_dim=3072, class_num=5)
-
-    def forward(self, inside, front, left, right, face, body, gesture, posture):
-        left_features = self.encoder(left)
-        front_features = self.encoder(front)
-        right_features = self.encoder(right)
-        inside_features = self.encoder(inside)
-        body_features = self.encoder(body)
-        face_features = self.encoder(face)
-
-        left_g = self.avg_pool(left_features).flatten(1)
-        front_g = self.avg_pool(front_features).flatten(1)
-        right_g = self.avg_pool(right_features).flatten(1)
-        inside_g = self.avg_pool(inside_features).flatten(1)
-        body_g = self.avg_pool(body_features).flatten(1)
-        face_g = self.avg_pool(face_features).flatten(1)
-
-        tcr_combined = torch.cat([left_g, front_g, right_g], dim=1)
-        der_combined = torch.cat([inside_g, body_g, face_g], dim=1)
-        dbr_combined = torch.cat([body_g, face_g], dim=1)
-        vbr_combined = torch.cat([left_g, front_g, right_g, inside_g, body_g, face_g], dim=1)
-
-        der_output = self.der_net(vbr_combined)
-        dbr_output = self.dbr_net(vbr_combined)
-        tcr_output = self.tcr_net(vbr_combined)
-        vbr_output = self.vbr_net(vbr_combined)
-
-        return der_output, dbr_output, tcr_output, vbr_output
+            self.encoder.eval()
+            self.raft.eval()
+        return self
