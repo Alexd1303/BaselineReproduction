@@ -8,7 +8,7 @@ from torchvision.models.optical_flow import raft_small, Raft_Small_Weights, raft
 from Models.Baseline.MARNet import MARNet
 from Models.Baseline.MARNetOnly import ConvNet3D
 
-from Models.Encoders import Encoder, MobileNetV3Encoder, Resnet18Encoder, MARNetEncoder
+from Models.Encoders import Encoder, MobileNetV3Encoder
 
 
 class ContextCombinationModule(nn.Module, ABC):
@@ -87,60 +87,10 @@ class CrossAttentionContextCombination(ContextCombinationModule):
         return out
 
 
-class DFEContextCombination(ContextCombinationModule):
-    def __init__(self, input_dim, context_dim):
-        super().__init__(input_dim, context_dim)
-        self.fc1 = nn.Linear(input_dim, context_dim)
-        self.relu = nn.ReLU()
-        
-        self.sigmoid = nn.Sigmoid()
-
-    @override
-    def forward(self, x, embedding):
-        x = self.fc1(x)
-        x = self.relu(x)
-        x = self.sigmoid(x)
-        return x * embedding
-    
-class GRUContextCombination(ContextCombinationModule):
-    def __init__(self, input_dim, context_dim):
-        super().__init__(input_dim, context_dim)
-        self.gru = nn.GRU(input_size=input_dim, hidden_size=context_dim, batch_first=True)
-    
-    @override
-    def forward(self, x, embedding):
-        x = x.unsqueeze(1)
-        
-        embedding = embedding.unsqueeze(0)
-        
-        output, _ = self.gru(x, embedding)
-        
-        output = output.squeeze(1)
-        
-        return output
-
-
-class LSTMContextCombination(ContextCombinationModule):
-    def __init__(self, input_dim, context_dim):
-        super().__init__(input_dim, context_dim)
-        self.lstm = nn.LSTM(input_size=input_dim, hidden_size=context_dim, batch_first=True)
-    
-    @override
-    def forward(self, x, embedding):
-        x = x.unsqueeze(1)
-        
-        embedding = embedding.unsqueeze(0)
-        
-        output, _ = self.lstm(x, (embedding, torch.zeros_like(embedding)))
-        
-        output = output.squeeze(1)
-        
-        return output    
-
 class Causal_Module(nn.Module):
-    def __init__(self, input_dim: int, output_dim: int, context_dim: int, alpha_blend: bool = False, alpha_projection_dim: int = -1, contextCombinationModule: Type[ContextCombinationModule] = GRUContextCombination):
+    def __init__(self, input_dim: int, output_dim: int, context_dim: int, alpha_blend: bool = False, alpha_projection_dim: int = -1):
         super().__init__()
-        self.context_module = contextCombinationModule(input_dim=input_dim, context_dim=context_dim)
+        self.context_module = FiLMContextCombination(input_dim=input_dim, context_dim=context_dim)
         self.context_projection = nn.Linear(input_dim, context_dim)
         self.dropout = nn.Dropout(p=0.5)
         self.fc: nn.Linear
@@ -175,36 +125,25 @@ class Causal_Module(nn.Module):
         
 
 class CausalNet(nn.Module):
-    def __init__(self, context_dim: int, use_joints_data: bool = True, alpha_blend: bool = False, encoder: Type[Encoder] = MARNetEncoder, pretrained_encoder: bool = False, freeze_encoder: bool = False, contextCombinationModule: Type[ContextCombinationModule] = GRUContextCombination):
+    def __init__(self, context_dim: int, alpha_blend: bool = False, pretrained_encoder: bool = False, freeze_encoder: bool = False):
         super().__init__()        
-        self.encoder = encoder(pretrained=pretrained_encoder, freeze=freeze_encoder)
+        self.encoder = MobileNetV3Encoder(pretrained=pretrained_encoder, freeze=freeze_encoder)
         
         self.freeze_encoder = freeze_encoder
         
         if self.freeze_encoder:
             for param in self.encoder.parameters():
                 param.requires_grad = False
-        
-        self.use_joints_data = use_joints_data
-        if self.use_joints_data:
-            self.gesture_conv3d = ConvNet3D(num_keypoints=42)
-            self.posture_conv3d = ConvNet3D(num_keypoints=26)
             
         
-        self.TCR_module = Causal_Module(input_dim=1536, output_dim=3, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=512, contextCombinationModule=contextCombinationModule)
-        
-        if self.use_joints_data:
-            self.DER_module = Causal_Module(input_dim=2560, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=512, contextCombinationModule=contextCombinationModule)
-            self.DBR_module = Causal_Module(input_dim=2048, output_dim=7, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024, contextCombinationModule=contextCombinationModule)
-            self.VBR_module = Causal_Module(input_dim=4096, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024, contextCombinationModule=contextCombinationModule)
-        else:
-            self.DER_module = Causal_Module(input_dim=1536, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=512, contextCombinationModule=contextCombinationModule)
-            self.DBR_module = Causal_Module(input_dim=1024, output_dim=7, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024, contextCombinationModule=contextCombinationModule)
-            self.VBR_module = Causal_Module(input_dim=1536 + 36, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024, contextCombinationModule=contextCombinationModule)
+        self.TCR_module = Causal_Module(input_dim=1536 + 36, output_dim=3, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=512)
+        self.DER_module = Causal_Module(input_dim=1536, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=512)
+        self.DBR_module = Causal_Module(input_dim=1024, output_dim=7, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024)
+        self.VBR_module = Causal_Module(input_dim=1536 + 36, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024) # Added 36 flow features
         
         self.avg_pool = nn.AdaptiveAvgPool2d(1)
 
-    def forward(self, inside, front, left, right, face, body, gesture, posture, flow_features=torch.zeros_like(torch.empty(1, 36))):
+    def forward(self, inside, front, left, right, face, body, flow_features=torch.zeros_like(torch.empty(1, 36))):
         left_features = self.encoder(left)
         front_features = self.encoder(front)
         right_features = self.encoder(right)
@@ -219,18 +158,10 @@ class CausalNet(nn.Module):
         body_g = self.avg_pool(body_features).flatten(1)
         face_g = self.avg_pool(face_features).flatten(1)
         
-        if self.use_joints_data:
-            gesture_features = self.gesture_conv3d(gesture)
-            posture_features = self.posture_conv3d(posture)
-            tcr_combined = torch.cat([left_g, front_g, right_g], dim=1)
-            der_combined = torch.cat([inside_g, body_g, face_g, gesture_features, posture_features], dim=1)
-            dbr_combined = torch.cat([body_g, face_g, gesture_features, posture_features], dim=1)
-            vbr_combined = torch.cat([left_g, front_g, right_g, inside_g, body_g, face_g, gesture_features, posture_features, flow_features], dim=1)
-        else:
-            tcr_combined = torch.cat([left_g, front_g, right_g], dim=1)
-            der_combined = torch.cat([inside_g, body_g, face_g], dim=1)
-            dbr_combined = torch.cat([body_g, face_g], dim=1)
-            vbr_combined = torch.cat([left_g, front_g, right_g, flow_features], dim=1)
+        tcr_combined = torch.cat([left_g, front_g, right_g, flow_features], dim=1)
+        der_combined = torch.cat([inside_g, body_g, face_g], dim=1)
+        dbr_combined = torch.cat([body_g, face_g], dim=1)
+        vbr_combined = torch.cat([left_g, front_g, right_g, flow_features], dim=1)
         
         tcr_output, tcr_context = self.TCR_module(tcr_combined)
         der_output, der_context = self.DER_module(der_combined, context_embedding=tcr_context)
@@ -268,8 +199,8 @@ selected_stats = [
 """
 
 class CausalNetLateFusion(CausalNet):
-    def __init__(self, context_dim: int, use_joints_data: bool = True, alpha_blend: bool = False, encoder: Type[Encoder] = MARNetEncoder, pretrained_encoder: bool = False, freeze_encoder: bool = False, contextCombinationModule: Type[ContextCombinationModule] = GRUContextCombination):
-        super().__init__(context_dim, use_joints_data, alpha_blend, encoder, pretrained_encoder, freeze_encoder, contextCombinationModule)
+    def __init__(self, context_dim: int, alpha_blend: bool = False, pretrained_encoder: bool = False, freeze_encoder: bool = False):
+        super().__init__(context_dim, alpha_blend, pretrained_encoder, freeze_encoder)
 
         weights = Raft_Small_Weights.DEFAULT if pretrained_encoder else None
         self.raft = raft_small(weights=weights)
@@ -415,8 +346,6 @@ class CausalNetLateFusion(CausalNet):
             right_frame = right[:, frame_n: frame_n + 3]
             face_frame = face[:, frame_n: frame_n + 3]
             body_frame = body[:, frame_n: frame_n + 3]
-            gesture_frame = gesture[:, frame_n: frame_n + 3] if self.use_joints_data else None
-            posture_frame = posture[:, frame_n: frame_n + 3] if self.use_joints_data else None
 
             if frame_n > 0:
                 prev_front_frame = front[:, frame_n - 3: frame_n]
@@ -431,7 +360,7 @@ class CausalNetLateFusion(CausalNet):
             else:
                 flow_features = torch.zeros(inside.size(0), 36, device=inside.device)
 
-            der_output, dbr_output, tcr_output, vbr_output = super().forward(inside_frame, front_frame, left_frame, right_frame, face_frame, body_frame, gesture_frame, posture_frame, flow_features)
+            der_output, dbr_output, tcr_output, vbr_output = super().forward(inside_frame, front_frame, left_frame, right_frame, face_frame, body_frame, flow_features)
 
             der_outputs.append(der_output)
             dbr_outputs.append(dbr_output)

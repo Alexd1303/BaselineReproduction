@@ -342,9 +342,9 @@ def instantiate_BaselineNet():
     return BaselineNet()
 
 def instantiate_CausalNet():
-    from Models import CausalNet, CausalNetLateFusion, FiLMContextCombination, DFEContextCombination, LSTMContextCombination
+    from Models import CausalNet, CausalNetLateFusion, FiLMContextCombination
     from Models import Encoder, Resnet18Encoder, MARNetEncoder, MobileNetV3Encoder
-    return CausalNetLateFusion(context_dim=256, use_joints_data=False, alpha_blend=False, encoder=MobileNetV3Encoder, pretrained_encoder=True, freeze_encoder=True, contextCombinationModule=FiLMContextCombination)
+    return CausalNetLateFusion(context_dim=256, alpha_blend=False, pretrained_encoder=True, freeze_encoder=True)
 
 def instantiate_Resnet18EncoderNet(pretrained=True, freeze=True):
     from Models import Resnet18EncoderNet
@@ -354,10 +354,6 @@ def instantiate_MARNetPretrainingWrapper():
     from Models import MARNetPretrainingWrapper
     return MARNetPretrainingWrapper()
 
-def instantiate_FlowNet():
-    from Models import FlowNet
-    from Models import Encoder, Resnet18Encoder, MARNetEncoder, MobileNetV3Encoder
-    return FlowNet(encoder=MobileNetV3Encoder, pretrained_encoder=True, freeze_encoder=True)
 
 if __name__ == "__main__":
     
@@ -369,7 +365,6 @@ if __name__ == "__main__":
         "causalnet": instantiate_CausalNet,
         "resnet18": lambda: instantiate_Resnet18EncoderNet(pretrained=True, freeze=True),
         "resnet18scratch": lambda: instantiate_Resnet18EncoderNet(pretrained=False, freeze=False),
-        "flownet": instantiate_FlowNet
     }
     
     parser = argparse.ArgumentParser()
