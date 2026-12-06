@@ -136,10 +136,10 @@ class CausalNet(nn.Module):
                 param.requires_grad = False
             
         
-        self.TCR_module = Causal_Module(input_dim=1536 + 36, output_dim=3, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=512)
-        self.DER_module = Causal_Module(input_dim=1536, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=512)
-        self.DBR_module = Causal_Module(input_dim=1024, output_dim=7, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024)
-        self.VBR_module = Causal_Module(input_dim=1536 + 36, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024) # Added 36 flow features
+        self.TCR_module = Causal_Module(input_dim=768 + 36, output_dim=3, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=512) # Added 36 flow features
+        self.DER_module = Causal_Module(input_dim=768, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=512)
+        self.DBR_module = Causal_Module(input_dim=512, output_dim=7, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024)
+        self.VBR_module = Causal_Module(input_dim=768 + 36, output_dim=5, context_dim=context_dim, alpha_blend=alpha_blend, alpha_projection_dim=1024) # Added 36 flow features
         
         self.avg_pool = nn.AdaptiveAvgPool2d(1)
 

@@ -112,7 +112,7 @@ class MobileNetV3Encoder(Encoder):
         backbone = mobilenet_v3_small(weights=MobileNet_V3_Small_Weights.IMAGENET1K_V1 if pretrained else None)
         self.encoder = nn.Sequential(*list(backbone.children())[:-2])
 
-        self.conv1x1 = nn.Conv2d(576, 512, kernel_size=1, stride=1, padding=0)
+        self.conv1x1 = nn.Conv2d(576, 256, kernel_size=1, stride=1, padding=0)
         
         self.register_buffer("mean", torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1))
         self.register_buffer("std", torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1))
