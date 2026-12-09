@@ -334,44 +334,48 @@ class CausalNetLateFusion(CausalNet):
     
     def forward(self, inside, front, left, right, face, body, gesture, posture):
 
-        der_outputs = []
-        dbr_outputs = []
-        tcr_outputs = []
-        vbr_outputs = []
+        B, FC, H, W = inside.shape
+        C = 3  # Number of channels per frame
+        F = FC // C  # Number of frames
+        FF = F - 1 # Number of flow frames (one less than the number of frames)
+        VIEW_FLOW_FEATURES = 12 # Number of flow features per view (left, front, right)
 
-        for frame_n in range(0, 48, 3):
-            inside_frame = inside[:, frame_n: frame_n + 3]
-            front_frame = front[:, frame_n: frame_n + 3]
-            left_frame = left[:, frame_n: frame_n + 3]
-            right_frame = right[:, frame_n: frame_n + 3]
-            face_frame = face[:, frame_n: frame_n + 3]
-            body_frame = body[:, frame_n: frame_n + 3]
+        inside = inside.reshape(B, F, C, H, W).contiguous()
+        front = front.reshape(B, F, C, H, W).contiguous()
+        left = left.reshape(B, F, C, H, W).contiguous()
+        right = right.reshape(B, F, C, H, W).contiguous()
+        face = face.reshape(B, F, C, H, W).contiguous()
+        body = body.reshape(B, F, C, H, W).contiguous()
 
-            if frame_n > 0:
-                prev_front_frame = front[:, frame_n - 3: frame_n]
-                prev_left_frame = left[:, frame_n - 3: frame_n]
-                prev_right_frame = right[:, frame_n - 3: frame_n]
+        front_raft_prev = front[:, 1:].reshape(B * FF, C, H, W)
+        front_raft_next = front[:, :-1].reshape(B * FF, C, H, W)
 
-                front_flow_features = self._flow_features(self.raft(prev_front_frame, front_frame)[-1])
-                left_flow_features = self._flow_features(self.raft(prev_left_frame, left_frame)[-1])
-                right_flow_features = self._flow_features(self.raft(prev_right_frame, right_frame)[-1])
+        left_raft_prev = left[:, 1:].reshape(B * FF, C, H, W)
+        left_raft_next = left[:, :-1].reshape(B * FF, C, H, W)
 
-                flow_features = torch.cat([left_flow_features, front_flow_features, right_flow_features], dim=1)
-            else:
-                flow_features = torch.zeros(inside.size(0), 36, device=inside.device)
+        right_raft_prev = right[:, 1:].reshape(B * FF, C, H, W)
+        right_raft_next = right[:, :-1].reshape(B * FF, C, H, W)
 
-            der_output, dbr_output, tcr_output, vbr_output = super().forward(inside_frame, front_frame, left_frame, right_frame, face_frame, body_frame, flow_features)
+        front_flow_features = self._flow_features(self.raft(front_raft_prev, front_raft_next)[-1]).view(B, FF, VIEW_FLOW_FEATURES)
+        left_flow_features = self._flow_features(self.raft(left_raft_prev, left_raft_next)[-1]).view(B, FF, VIEW_FLOW_FEATURES)
+        right_flow_features = self._flow_features(self.raft(right_raft_prev, right_raft_next)[-1]).view(B, FF, VIEW_FLOW_FEATURES)
 
-            der_outputs.append(der_output)
-            dbr_outputs.append(dbr_output)
-            tcr_outputs.append(tcr_output)
-            vbr_outputs.append(vbr_output)
+        inside = inside.reshape(B * F, C, H, W).contiguous()
+        front = front.reshape(B * F, C, H, W).contiguous()
+        left = left.reshape(B * F, C, H, W).contiguous()
+        right = right.reshape(B * F, C, H, W).contiguous()
+        face = face.reshape(B * F, C, H, W).contiguous()
+        body = body.reshape(B * F, C, H, W).contiguous()
+        flow_features = torch.cat([left_flow_features, front_flow_features, right_flow_features], dim=2)
+        flow_features = torch.cat([torch.zeros_like(flow_features[:, :1, :]), flow_features], dim=1)
+        flow_features = flow_features.reshape(B * F, VIEW_FLOW_FEATURES * 3).contiguous()
 
+        der_output, dbr_output, tcr_output, vbr_output = super().forward(inside, front, left, right, face, body, flow_features)
 
-        der_output = torch.stack(der_outputs, dim=1).mean(dim=1)
-        dbr_output = torch.stack(dbr_outputs, dim=1).mean(dim=1)
-        tcr_output = torch.stack(tcr_outputs, dim=1).mean(dim=1)
-        vbr_output = torch.stack(vbr_outputs, dim=1).mean(dim=1)
+        der_output = der_output.reshape(B, F, -1).mean(dim=1)
+        dbr_output = dbr_output.reshape(B, F, -1).mean(dim=1)
+        tcr_output = tcr_output.reshape(B, F, -1).mean(dim=1)
+        vbr_output = vbr_output.reshape(B, F, -1).mean(dim=1)
 
         return der_output, dbr_output, tcr_output, vbr_output
 
