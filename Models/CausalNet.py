@@ -347,14 +347,14 @@ class CausalNetLateFusion(CausalNet):
         face = face.reshape(B, F, C, H, W).contiguous()
         body = body.reshape(B, F, C, H, W).contiguous()
 
-        front_raft_prev = front[:, 1:].reshape(B * FF, C, H, W)
-        front_raft_next = front[:, :-1].reshape(B * FF, C, H, W)
+        front_raft_prev = front[:, :-1].reshape(B * FF, C, H, W)
+        front_raft_next = front[:, 1:].reshape(B * FF, C, H, W)
 
-        left_raft_prev = left[:, 1:].reshape(B * FF, C, H, W)
-        left_raft_next = left[:, :-1].reshape(B * FF, C, H, W)
+        left_raft_prev = left[:, :-1].reshape(B * FF, C, H, W)
+        left_raft_next = left[:, 1:].reshape(B * FF, C, H, W)
 
-        right_raft_prev = right[:, 1:].reshape(B * FF, C, H, W)
-        right_raft_next = right[:, :-1].reshape(B * FF, C, H, W)
+        right_raft_prev = right[:, :-1].reshape(B * FF, C, H, W)
+        right_raft_next = right[:, 1:].reshape(B * FF, C, H, W)
 
         front_flow_features = self._flow_features(self.raft(front_raft_prev, front_raft_next)[-1]).view(B, FF, VIEW_FLOW_FEATURES)
         left_flow_features = self._flow_features(self.raft(left_raft_prev, left_raft_next)[-1]).view(B, FF, VIEW_FLOW_FEATURES)

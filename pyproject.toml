@@ -3,7 +3,7 @@ name = "baselinereproduction"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = "==3.12.*"
+requires-python = ">=3.15"
 dependencies = [
     "albumentationsx>=2.4.10",
     "einops>=0.8.2",
@@ -18,7 +18,7 @@ dependencies = [
     "torchmetrics>=1.9.0",
     "torchvision>=0.20.0",
     "tqdm>=4.70.1",
-    "av==13.0",
+    "av>=13.0",
 ]
 
 [tool.uv.sources]
@@ -31,5 +31,5 @@ torchvision = [
 
 [[tool.uv.index]]
 name = "pytorch-cu132"
-url = "https://download.pytorch.org/whl/cu121"
+url = "https://download.pytorch.org/whl/cu132"
 explicit = true
