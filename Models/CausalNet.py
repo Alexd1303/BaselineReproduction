@@ -45,8 +45,8 @@ class FiLMContextCombination(ContextCombinationModule):
         self.gamma_scale = gamma_scale
 
         # Identity initialization: at the beginning, the input is not altered by the context
-        nn.init.zeros_(self.net[-1].weight)
-        nn.init.zeros_(self.net[-1].bias)
+        nn.init.zeros_(self.net[-1].weight) # type: ignore
+        nn.init.zeros_(self.net[-1].bias) # type: ignore
         
         self.projection = nn.Linear(input_dim, context_dim)
 

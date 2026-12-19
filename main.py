@@ -4,7 +4,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
-from torch.optim import SGD
+from torch.optim import SGD, AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
 from tqdm import tqdm
 import numpy as np
@@ -42,6 +42,34 @@ class FocalLoss(nn.Module):
             return loss.sum()
         return loss
 
+def compute_weights(dataloader, DER_classes=5, DBR_classes=7, TCR_classes=3, VBR_classes=5):
+    DER_counts = torch.zeros(DER_classes)
+    DBR_counts = torch.zeros(DBR_classes)
+    TCR_counts = torch.zeros(TCR_classes)
+    VBR_counts = torch.zeros(VBR_classes)
+
+    for _, _, _, _, _, _, _, _, emotion_label, behavior_label, context_label, vehicle_label in tqdm(dataloader, desc="Computing class weights"):
+        for label in emotion_label:
+            DER_counts[label] += 1
+        for label in behavior_label:
+            DBR_counts[label] += 1
+        for label in context_label:
+            TCR_counts[label] += 1
+        for label in vehicle_label:
+            VBR_counts[label] += 1
+
+    DER_weights = 1.0 / (DER_counts + 1e-6)
+    DBR_weights = 1.0 / (DBR_counts + 1e-6)
+    TCR_weights = 1.0 / (TCR_counts + 1e-6)
+    VBR_weights = 1.0 / (VBR_counts + 1e-6)
+
+    DER_weights /= DER_weights.sum()
+    DBR_weights /= DBR_weights.sum()
+    TCR_weights /= TCR_weights.sum()
+    VBR_weights /= VBR_weights.sum()
+
+    return DER_weights, DBR_weights, TCR_weights, VBR_weights
+
 def train(model: nn.Module, optimizer: torch.optim.Optimizer, scheduler: SequentialLR, train_dataset: CarDataset, val_dataset: CarDataset, checkpoints_dir: Path, name: str,start_epoch: int=0, num_epochs: int=10, batch_size: int=24, device: torch.device = torch.device("cpu"), num_workers: int=4):
     
     checkpoints_dir = checkpoints_dir / name
@@ -62,6 +90,10 @@ def train(model: nn.Module, optimizer: torch.optim.Optimizer, scheduler: Sequent
     
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=num_workers, pin_memory=True, persistent_workers=True)
     val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers, pin_memory=True, persistent_workers=True)
+
+    # DER_weights, DBR_weights, TCR_weights, VBR_weights = compute_weights(train_loader)
+
+    # print(f"Computed class weights:\nDER: {DER_weights}\nDBR: {DBR_weights}\nTCR: {TCR_weights}\nVBR: {VBR_weights}")
     
     model.to(device)
     lossDER = nn.CrossEntropyLoss(label_smoothing=0.1) # FocalLoss(gamma=2.0, alpha=None, reduction="mean")
@@ -75,7 +107,7 @@ def train(model: nn.Module, optimizer: torch.optim.Optimizer, scheduler: Sequent
         train_loss = []
         
         model.train()
-        for inside, front, left, right, face, body, posture, gesture, emotion_label, behavior_label, context_label, vehicle_label in tqdm(train_loader, desc=f"Training"):
+        for inside, front, left, right, face, body, posture, gesture, emotion_label, behavior_label, context_label, vehicle_label in tqdm(train_loader, desc=f"Training", bar_format="{l_bar}{bar:20}{r_bar}{bar:-20b}"):
             inside = inside.view(-1, 48, 224, 224).to(device, non_blocking=True)
             front = front.view(-1, 48, 224, 224).to(device, non_blocking=True)
             left = left.view(-1, 48, 224, 224).to(device, non_blocking=True)
@@ -123,7 +155,7 @@ def train(model: nn.Module, optimizer: torch.optim.Optimizer, scheduler: Sequent
         val_loss = []
         model.eval()
         with torch.no_grad():
-            for inside, front, left, right, face, body, posture, gesture, emotion_label, behavior_label, context_label, vehicle_label in tqdm(val_loader, desc=f"Validation"):
+            for inside, front, left, right, face, body, posture, gesture, emotion_label, behavior_label, context_label, vehicle_label in tqdm(val_loader, desc=f"Validation", bar_format="{l_bar}{bar:20}{r_bar}{bar:-20b}"):
                 try:
                     inside = inside.view(-1, 48, 224, 224).to(device, non_blocking=True)
                     front = front.view(-1, 48, 224, 224).to(device, non_blocking=True)
@@ -405,7 +437,7 @@ if __name__ == "__main__":
     else:
         raise ValueError(f"Invalid model type. Please choose one of: {', '.join(available_models.keys())}.")
 
-    optimizer = SGD(model.parameters(), lr=args.learning_rate, momentum=0.9, weight_decay=1e-4)
+    optimizer = AdamW(model.parameters(), lr=args.learning_rate, weight_decay=1e-4)
     
     warmup_epochs = 10
     fine_tuning_epochs = 20
